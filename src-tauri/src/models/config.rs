@@ -47,6 +47,9 @@ pub struct ProjectConfig {
     /// Budget-Zeiträume (ganze Monate) mit Betrag.
     #[serde(default)]
     pub budgets: Vec<BudgetPeriod>,
+    /// Plan je Monat aus der Personalplanung (Netto) – nur zum Vergleich mit dem Ist.
+    #[serde(default)]
+    pub monthly_plans: Vec<MonthlyPlan>,
     /// Woher die Buchungen kommen: Export-Datei (Standard) oder Abruf aus ProjectForge.
     #[serde(default)]
     pub data_source: DataSource,
@@ -174,6 +177,16 @@ impl BudgetPeriod {
         let last = to.checked_add_months(chrono::Months::new(1))?.pred_opt()?;
         (from <= to).then_some((from, last))
     }
+}
+
+/// Plan eines Monats aus der Personalplanung (Urlaub, geschätzte Krankheit):
+/// erwarteter Umsatz netto. Ändert die Prognose nicht.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MonthlyPlan {
+    /// Monat, z. B. "2026-11".
+    pub month: String,
+    /// Netto-Betrag in EUR.
+    pub amount: f64,
 }
 
 /// "2026-03" → 01.03.2026 (genau vierstelliges Jahr und zweistelliger Monat).
@@ -614,6 +627,26 @@ impl ProjectConfig {
             budget_ranges.into_iter().map(|(from, to)| (from, Some(to))),
         );
 
+        for (i, plan) in self.monthly_plans.iter().enumerate() {
+            if month_start(&plan.month).is_none() {
+                errors.push(format!(
+                    "Plan je Monat „{}“: Monat ungültig (Format JJJJ-MM).",
+                    plan.month
+                ));
+            } else if self.monthly_plans[..i]
+                .iter()
+                .any(|p| p.month == plan.month)
+            {
+                errors.push(format!("Plan je Monat {}: Monat ist doppelt.", plan.month));
+            }
+            if !plan.amount.is_finite() || plan.amount < 0.0 {
+                errors.push(format!(
+                    "Plan je Monat {}: Betrag darf nicht negativ sein.",
+                    plan.month
+                ));
+            }
+        }
+
         for rule in &self.billing_rules {
             let label = format!("Abrechnungsregel „{}“", rule.name);
             if rule.name.trim().is_empty() {
@@ -903,6 +936,44 @@ mod tests {
         );
         assert!(err.contains("Person ohne Namen bei „darf buchen“"), "{err}");
         assert!(err.contains("Stundensatz darf nicht negativ sein"), "{err}");
+    }
+
+    #[test]
+    fn monthly_plans_are_validated() {
+        let mut config: ProjectConfig = serde_json::from_str(EXAMPLE).unwrap();
+        assert!(config.monthly_plans.is_empty()); // fehlt in älteren Dateien
+        let plan: MonthlyPlan =
+            serde_json::from_str(r#"{ "month": "2026-11", "amount": 31000.5 }"#).unwrap();
+        config.monthly_plans.push(plan.clone());
+        config.monthly_plans.push(MonthlyPlan {
+            month: "2026-12".into(),
+            amount: 0.0,
+        });
+        assert!(config.validate().is_ok());
+
+        config.monthly_plans.push(plan);
+        config.monthly_plans.push(MonthlyPlan {
+            month: "2026-13".into(),
+            amount: 1.0,
+        });
+        config.monthly_plans.push(MonthlyPlan {
+            month: "2027-01".into(),
+            amount: -1.0,
+        });
+        let err = config.validate().unwrap_err();
+        assert!(
+            err.contains("Plan je Monat 2026-11: Monat ist doppelt"),
+            "{err}"
+        );
+        assert!(
+            err.contains("Plan je Monat „2026-13“: Monat ungültig"),
+            "{err}"
+        );
+        assert!(
+            err.contains("Plan je Monat 2027-01: Betrag darf nicht negativ sein"),
+            "{err}"
+        );
+        assert_eq!(err.matches("Plan je Monat").count(), 3, "{err}");
     }
 
     #[test]

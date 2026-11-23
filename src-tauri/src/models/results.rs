@@ -359,6 +359,11 @@ pub struct ForecastMonth {
     /// Prognose für die restlichen Tage des Monats.
     pub forecast_net: f64,
     pub forecast_hours: f64,
+    /// Plan netto aus der Personalplanung (`monthly_plans`); `None` = kein Plan.
+    pub planned_net: Option<f64>,
+    /// Plan bis zum Stand der Daten: ganz für abgeschlossene Monate, 0 für
+    /// künftige, im laufenden Monat anteilig nach Werktagen; `None` = kein Plan.
+    pub planned_to_date: Option<f64>,
 }
 
 /// Budget-Zeitraum mit Ist, Prognose und Richtwert.

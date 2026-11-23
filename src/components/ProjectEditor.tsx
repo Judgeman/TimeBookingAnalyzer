@@ -165,9 +165,11 @@ export function ProjectEditor({ initial, onSave, onCancel, onDelete }: Props) {
         <PlanningEditor
           budgets={draft.budgets}
           absences={draft.planned_absences}
+          plans={draft.monthly_plans ?? []}
           team={draft.team.map((m) => m.name).filter((n) => n.trim() !== "")}
           onBudgets={(budgets) => patch({ budgets })}
           onAbsences={(planned_absences) => patch({ planned_absences })}
+          onPlans={(monthly_plans) => patch({ monthly_plans })}
         />
       </fieldset>
 

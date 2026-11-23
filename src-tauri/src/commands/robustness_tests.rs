@@ -10,8 +10,8 @@ use chrono::NaiveDate;
 
 use super::parse_export::evaluate_export;
 use crate::models::config::{
-    AssignmentPeriod, BillableColumn, BudgetPeriod, Guest, PlannedAbsence, PlannedAbsenceKind,
-    ProjectConfig, RatePeriod, VacationEntitlement, WorkingHoursPeriod,
+    AssignmentPeriod, BillableColumn, BudgetPeriod, Guest, MonthlyPlan, PlannedAbsence,
+    PlannedAbsenceKind, ProjectConfig, RatePeriod, VacationEntitlement, WorkingHoursPeriod,
 };
 use crate::models::entry::TimeEntry;
 use crate::models::results::ExportDateSource;
@@ -205,6 +205,21 @@ fn config(rng: &mut Rng, sample: &ProjectConfig) -> ProjectConfig {
         config.billing_rules.clear();
     }
     config.missing_threshold_percent = *rng.pick(&[0.0, 50.0, 100.0]);
+    if rng.chance(40) {
+        // Plan je Monat: auch weit außerhalb der Prognose-Monate
+        let mut months: Vec<String> = (0..rng.below(5))
+            .map(|_| month_key(near_date(rng)))
+            .collect();
+        months.sort();
+        months.dedup();
+        config.monthly_plans = months
+            .into_iter()
+            .map(|month| MonthlyPlan {
+                month,
+                amount: *rng.pick(&[0.0, 0.01, 30_000.0, 1e12]),
+            })
+            .collect();
+    }
     config
 }
 

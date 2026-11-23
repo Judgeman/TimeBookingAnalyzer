@@ -20,6 +20,8 @@ konfigurierbaren Projekt-Regeln. Details zu Regeln und Datenmodell: [CLAUDE.md](
 - [x] Prognose der Rechnung (Krankheits-/Ablenkungsfaktor je Person, geplante Abwesenheiten)
       mit Budget-Zeitraum, Richtwert und Diagramm (Ist, Prognose, Richtwert, Budget)
 - [x] Insights: Rekord-Monate, Pace von Team und Personen, automatische Hinweise
+- [x] Plan je Monat aus der Personalplanung (netto, am Monatsanfang eingetragen): Vergleich mit
+      Abgerechnet bzw. Prognose in „Prognose“ und „Insights“ (Hinweise ab ±10 %)
 - [x] Resturlaub je Person (Urlaubsanspruch + Übertrag) und Prognosegüte (nachgerechnet + gespeichert)
 - [x] Letzte Export-Datei je Projekt gemerkt (Kopie im Ordner `Import`), beim Öffnen automatisch ausgewertet
 - [x] Fensterposition und -größe vom letzten Aufruf (je Instanz, `window-state.json` neben der Exe),

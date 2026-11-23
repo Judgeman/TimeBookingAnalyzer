@@ -1,14 +1,17 @@
-import type { BudgetPeriod, PlannedAbsence, PlannedAbsenceKind } from "../../types/config";
+import type { BudgetPeriod, MonthlyPlan, PlannedAbsence, PlannedAbsenceKind } from "../../types/config";
 import { formatEuro, todayIso } from "../../lib/format";
 import { numberOf, ui } from "./ui";
 
 interface Props {
   budgets: BudgetPeriod[];
   absences: PlannedAbsence[];
+  /** Plan je Monat aus der Personalplanung. */
+  plans: MonthlyPlan[];
   /** Namen der Teammitglieder (Auswahl für Abwesenheiten). */
   team: string[];
   onBudgets: (budgets: BudgetPeriod[]) => void;
   onAbsences: (absences: PlannedAbsence[]) => void;
+  onPlans: (plans: MonthlyPlan[]) => void;
 }
 
 const KIND_LABEL: Record<PlannedAbsenceKind, string> = {
@@ -26,16 +29,35 @@ export function monthCount(from: string, to: string): number {
   return Number.isFinite(count) && count > 0 ? count : 0;
 }
 
+/** Monat nach "2026-12" → "2027-01". */
+function followingMonth(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+}
+
 /**
- * Planung für die Prognose: Budget-Zeiträume (ganze Monate) und geplante
- * Abwesenheiten ohne Buchung.
+ * Monat für einen neuen Plan: der laufende, wenn er noch fehlt, sonst der
+ * Monat nach dem spätesten eingetragenen.
  */
-export function PlanningEditor({ budgets, absences, team, onBudgets, onAbsences }: Props) {
+export function nextPlanMonth(plans: MonthlyPlan[], today: string): string {
+  const current = today.slice(0, 7);
+  if (!plans.some((p) => p.month === current)) return current;
+  const valid = plans.map((p) => p.month).filter((m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m));
+  return followingMonth(valid.reduce((a, b) => (b > a ? b : a), current));
+}
+
+/**
+ * Planung: Budget-Zeiträume (ganze Monate), Plan je Monat aus der
+ * Personalplanung (nur Vergleich) und geplante Abwesenheiten ohne Buchung.
+ */
+export function PlanningEditor({ budgets, absences, plans, team, onBudgets, onAbsences, onPlans }: Props) {
   const year = todayIso().slice(0, 4);
   const updateBudget = (index: number, patch: Partial<BudgetPeriod>) =>
     onBudgets(budgets.map((b, i) => (i === index ? { ...b, ...patch } : b)));
   const updateAbsence = (index: number, patch: Partial<PlannedAbsence>) =>
     onAbsences(absences.map((a, i) => (i === index ? { ...a, ...patch } : a)));
+  const updatePlan = (index: number, patch: Partial<MonthlyPlan>) =>
+    onPlans(plans.map((p, i) => (i === index ? { ...p, ...patch } : p)));
 
   return (
     <div className="space-y-6">
@@ -74,6 +96,39 @@ export function PlanningEditor({ budgets, absences, team, onBudgets, onAbsences 
           className={`mt-2 ${ui.addButton}`}
         >
           + Budget-Zeitraum
+        </button>
+      </section>
+
+      <section>
+        <h4 className="mb-1 text-sm font-medium text-slate-700">Plan je Monat (Personalplanung)</h4>
+        <p className={`mb-2 ${ui.hint}`}>
+          Geplanter Umsatz netto je Monat laut Personalplanung (Urlaub, geschätzte Krankheit) – am
+          Monatsanfang eintragen. Dient nur dem Vergleich mit dem Ist (Tabs „Prognose“ und
+          „Insights“); die Prognose rechnet unverändert weiter.
+        </p>
+        {plans.length === 0 ? (
+          <p className={ui.hint}>Kein Plan eingetragen.</p>
+        ) : (
+          <div className="grid max-w-md grid-cols-[1fr_10rem_auto] items-center gap-2 text-xs text-slate-500">
+            <span>Monat</span>
+            <span>Plan netto (€)</span>
+            <span />
+            {plans.map((plan, index) => (
+              <PlanRow
+                key={index}
+                plan={plan}
+                onChange={(patch) => updatePlan(index, patch)}
+                onRemove={() => onPlans(plans.filter((_, i) => i !== index))}
+              />
+            ))}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => onPlans([...plans, { month: nextPlanMonth(plans, todayIso()), amount: 0 }])}
+          className={`mt-2 ${ui.addButton}`}
+        >
+          + Monat
         </button>
       </section>
 
@@ -164,6 +219,42 @@ function BudgetRow({
       />
       <span className="text-right text-sm text-slate-700 tabular-nums">{perMonth}</span>
       <button type="button" onClick={onRemove} className={ui.removeButton} title="Budget entfernen">
+        ✕
+      </button>
+    </>
+  );
+}
+
+function PlanRow({
+  plan,
+  onChange,
+  onRemove,
+}: {
+  plan: MonthlyPlan;
+  onChange: (patch: Partial<MonthlyPlan>) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <>
+      <input
+        type="month"
+        required
+        aria-label="Plan Monat"
+        value={plan.month}
+        onChange={(e) => onChange({ month: e.target.value })}
+        className={ui.inputSm}
+      />
+      <input
+        type="number"
+        min={0}
+        step="any"
+        required
+        aria-label="Plan netto"
+        value={Number.isFinite(plan.amount) ? plan.amount : ""}
+        onChange={(e) => onChange({ amount: numberOf(e.target.value) })}
+        className={`${ui.inputSm} text-right`}
+      />
+      <button type="button" onClick={onRemove} className={ui.removeButton} title="Plan entfernen">
         ✕
       </button>
     </>

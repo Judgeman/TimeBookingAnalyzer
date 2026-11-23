@@ -554,7 +554,10 @@ test("Insights: Rekord-Monate, Pace und Hinweise", () =>
       assert.ok(text.includes(expected), `fehlt: ${expected}`);
     }
     assert.ok(!text.includes("Meiste fehlende Buchungen"));
-    const bars = () => app.execute("return document.querySelectorAll('svg[role=img] g[role=button]').length");
+    const bars = () =>
+      app.execute(
+        `return document.querySelectorAll('svg[aria-label="Abweichung des Abrufs vom Richtwert je Monat"] g[role=button]').length`,
+      );
     assert.equal(await bars(), 10); // Januar–Oktober
 
     // Diagramm „Abruf je Monat“: eigener Zeitraum März–Mai
@@ -582,6 +585,63 @@ test("Insights: Rekord-Monate, Pace und Hinweise", () =>
       .find((h) => h.textContent === "Fehlende Buchungen aktuell")
       .closest("section").querySelectorAll("tbody tr").length`);
     assert.equal(current, 2); // Erika 20.10., Max 22.10.
+  }));
+
+test("Plan je Monat: Vergleich in Prognose und Insights, Plan im Projekt ändern", () =>
+  withApp("plan", {}, async (app) => {
+    await loadSample(app);
+    await app.tab("Insights");
+    await app.waitForText("Plan je Monat (Personalplanung)");
+    let text = await app.text();
+    for (const expected of [
+      "November 2026: laut Prognose 23.362 € – 3.638 € (13 %) unter Plan (27.000 €).",
+      "Abgeschlossen (3 Monate)",
+      "89.483,75 € statt 90.000,00 € (99,4 % des Plans)",
+    ]) {
+      assert.ok(text.includes(expected), `fehlt: ${expected}`);
+    }
+    const planBars = () =>
+      app.execute(
+        `return document.querySelectorAll('svg[aria-label="Abweichung des Abgerechneten vom Plan je Monat"] g[role=button]').length`,
+      );
+    assert.equal(await planBars(), 3); // August–Oktober
+    await app.tab("Prognose");
+    await app.waitForText("Zum Plan (Personalplanung)");
+    text = await app.text();
+    assert.ok(text.includes("−3.637,70 €\nPlan 27.000,00 € (erwartet 86,5 %)"), "Kachel „Zum Plan“");
+
+    // November-Plan senken, Dezember ergänzen (Monat des neuen Eintrags hängt vom heutigen Tag ab)
+    await app.click("button", "Projekt bearbeiten");
+    await app.waitForText("Planung (Budget & Prognose)");
+    await app.click("button", "+ Monat");
+    await app.execute(`const set = (el, value) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const all = (label) => [...document.querySelectorAll('input[aria-label="' + label + '"]')];
+      set(all("Plan netto")[3], "23000");
+      set(all("Plan Monat")[4], "2026-12");
+      set(all("Plan netto")[4], "20000.5");`);
+    await app.click("button", "Speichern");
+    await app.waitForText("Auswertung 01.01.2026");
+    const saved = readdirSync(projectsDir())
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => JSON.parse(readFileSync(join(projectsDir(), f), "utf8")))[0];
+    assert.deepEqual(saved.monthly_plans.slice(3), [
+      { month: "2026-11", amount: 23000 },
+      { month: "2026-12", amount: 20000.5 },
+    ]);
+
+    await app.tab("Prognose");
+    await app.waitForText("+362,30 €\nPlan 23.000,00 € (erwartet 101,6 %)");
+    const december = await app.execute(`return [...document.querySelectorAll("tr")]
+      .find((tr) => tr.querySelector("td")?.textContent === "Dezember 2026").innerText`);
+    assert.match(december, /20\.000,50\s€\s+\+4\.266,72\s€/);
+    await app.tab("Insights");
+    await app.waitForText("Plan je Monat (Personalplanung)");
+    text = await app.text();
+    assert.ok(!text.includes("unter Plan (27.000 €)"), "Hinweis zum alten Plan");
+    assert.ok(text.includes("nur Prognose"), "Dezember fehlt in der Plan-Tabelle");
   }));
 
 test("Stundenkonto: Aufholen bis 31.12. je Person und im Team", () =>

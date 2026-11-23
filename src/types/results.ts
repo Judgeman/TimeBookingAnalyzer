@@ -261,6 +261,13 @@ export interface ForecastMonth {
   actual_hours: number;
   forecast_net: number;
   forecast_hours: number;
+  /** Plan netto aus der Personalplanung; `null` = kein Plan für den Monat. */
+  planned_net: number | null;
+  /**
+   * Plan bis zum Stand der Daten: ganz für abgeschlossene Monate, 0 für künftige,
+   * im laufenden Monat anteilig nach Werktagen; `null` = kein Plan.
+   */
+  planned_to_date: number | null;
 }
 
 export interface BudgetStatus {

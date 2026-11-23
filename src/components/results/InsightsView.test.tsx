@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { sampleResult } from "../../test/fixture";
-import { DeviationChart } from "./DeviationChart";
+import { DeviationChart, PLAN_LABELS } from "./DeviationChart";
 import { InsightsView } from "./InsightsView";
 import { teamPace } from "./insights";
 
@@ -151,11 +151,70 @@ describe("InsightsView", () => {
     expect(screen.getByText("Abrechnungsquote Team")).toBeInTheDocument();
   });
 
-  it("ohne abgeschlossenen Monat nur ein Hinweis", () => {
+  it("ohne abgeschlossenen Monat nur ein Hinweis – und der Plan, wenn eingetragen", () => {
     const r = sampleResult();
     r.forecast.from = "2026-01-10";
-    render(<InsightsView result={r} />);
+    const { unmount } = render(<InsightsView result={r} />);
     expect(screen.getByText(/Noch kein abgeschlossener Monat/)).toBeInTheDocument();
+    expect(text(screen.getByRole("region", { name: "Hinweise" }))).toBe(
+      "ℹHinweis: Für Januar 2026 ist noch kein Plan eingetragen – unter „Projekt bearbeiten“ → „Planung“ ergänzen.",
+    );
+    const section = screen.getByText("Plan je Monat (Personalplanung)", { selector: "h3" }).closest("section")!;
+    expect(within(section).getAllByRole("row")).toHaveLength(5); // Kopf + August–November
+    expect(within(section).getAllByText("nur Prognose")).toHaveLength(4);
+    expect(screen.queryByText("Rekord-Monate (Team)")).not.toBeInTheDocument();
+    unmount();
+
+    for (const m of r.forecast.months) m.planned_net = null;
+    render(<InsightsView result={r} />);
+    expect(screen.queryByText("Plan je Monat (Personalplanung)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Hinweise" })).not.toBeInTheDocument();
+  });
+
+  it("Plan je Monat: laufender Monat, abgeschlossene Monate, Diagramm und Tabelle", () => {
+    render(<InsightsView result={sampleResult()} />);
+    expect(text(screen.getByRole("region", { name: "Hinweise" }))).toContain(
+      "November 2026: laut Prognose 23.362 € – 3.638 € (13 %) unter Plan (27.000 €).",
+    );
+    const section = screen.getByText("Plan je Monat (Personalplanung)", { selector: "h3" }).closest("section")!;
+    const card = (label: string) => text(within(section).getByText(label).closest("div")!);
+    expect(card("November 2026 erwartet")).toBe(
+      "November 2026 erwartet23.362,30 €Plan 27.000,00 € · −3.637,70 € (86,5 % des Plans)",
+    );
+    expect(within(section).getByText("23.362,30 €", { selector: "span" })).toHaveClass("text-red-700");
+    // Stand = Monatsende → im November noch nichts abgerechnet, keine Kachel „bis jetzt“
+    expect(within(section).queryByText(/^Abgerechnet bis/)).not.toBeInTheDocument();
+    expect(card("Abgeschlossen (3 Monate)")).toBe(
+      "Abgeschlossen (3 Monate)−516,25 €89.483,75 € statt 90.000,00 € (99,4 % des Plans)",
+    );
+    expect(card("Plan erreicht")).toBe("Plan erreicht1 von 3abgeschlossene Monate mit Plan");
+    const chart = within(section).getByRole("img", { name: "Abweichung des Abgerechneten vom Plan je Monat" });
+    expect(within(chart).getAllByRole("button", { name: /zum Plan$/ })).toHaveLength(3);
+    const rows = within(section).getAllByRole("row").slice(1).map((row) => text(row));
+    expect(rows).toEqual([
+      "August 202627.000,00 €24.557,50 €–24.557,50 €−2.442,50 €91 % des Plans",
+      "September 202632.000,00 €34.400,00 €–34.400,00 €+2.400,00 €107,5 % des Plans",
+      "Oktober 202631.000,00 €30.526,25 €–30.526,25 €−473,75 €98,5 % des Plans",
+      "November 2026laufend · abgerechnet bis 31.10.202627.000,00 €–23.362,30 €23.362,30 €−3.637,70 €86,5 % des Plans",
+    ]);
+  });
+
+  it("Plan je Monat: Stand mitten im Monat mit anteiligem Plan, ohne Plan ein Hinweis", () => {
+    const r = sampleResult();
+    r.forecast.from = "2026-11-16";
+    const november = r.forecast.months.find((m) => m.month === "2026-11")!;
+    Object.assign(november, { actual_net: 12_000, forecast_net: 14_000, planned_to_date: 13_500 });
+    const { unmount } = render(<InsightsView result={r} />);
+    const section = screen.getByText("Plan je Monat (Personalplanung)", { selector: "h3" }).closest("section")!;
+    expect(text(within(section).getByText("Abgerechnet bis 15.11.2026").closest("div")!)).toBe(
+      "Abgerechnet bis 15.11.202612.000,00 €Plan anteilig (Werktage) 13.500,00 € · −1.500,00 €",
+    );
+    expect(within(section).getByText("26.000,00 €", { selector: "dd span" })).toHaveClass("text-red-700");
+    unmount();
+
+    for (const m of r.forecast.months) m.planned_net = null;
+    render(<InsightsView result={r} />);
+    expect(text()).toContain("Kein Plan eingetragen – unter „Projekt bearbeiten“ → „Planung“");
   });
 });
 
@@ -175,6 +234,20 @@ describe("DeviationChart", () => {
     fireEvent.blur(screen.getByRole("button", { name: /Januar 2026/ }));
     rerender(<DeviationChart months={[]} ariaLabel="Abweichung" />);
     expect(container.querySelector("svg")).toBeNull();
+  });
+
+  it("Plan: eigene Beschriftung, darunter rot und darüber blau", () => {
+    const months = [
+      { month: "2026-08", actual: 24_557.5, target: 27_000, diff: -2_442.5 },
+      { month: "2026-09", actual: 34_400, target: 32_000, diff: 2_400 },
+    ];
+    render(<DeviationChart months={months} ariaLabel="Plan" labels={PLAN_LABELS} />);
+    expect(text(screen.getByText("über Plan").closest("figcaption")!)).toBe(" über Plan unter Plan");
+    const august = screen.getByRole("button", { name: /August 2026: -2\.443\s€ zum Plan/ });
+    expect(august.querySelector("path")).toHaveAttribute("fill", "#e34948");
+    expect(screen.getByRole("button", { name: /September 2026/ }).querySelector("path")).toHaveAttribute("fill", "#2a78d6");
+    fireEvent.pointerEnter(august);
+    expect(text(screen.getByRole("status"))).toContain("24.557,50 € abgerechnet27.000,00 € Plan-2.443 € unter Plan");
   });
 
   it("über mehrere Jahre mit Jahr, bei vielen Monaten nur jede zweite Beschriftung", () => {

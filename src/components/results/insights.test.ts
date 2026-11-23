@@ -6,6 +6,9 @@ import {
   extremeMonth,
   insights,
   personPace,
+  planInsights,
+  planMonths,
+  planTotals,
   selectedBudgetMonths,
   teamPace,
   THRESHOLDS,
@@ -191,5 +194,72 @@ describe("Insights – Resturlaub", () => {
       level: "warning",
       text: "Erika Mustermann: 1,5 Urlaubstage mehr genommen bzw. geplant als Anspruch 2026.",
     });
+  });
+});
+
+// Plan je Monat der Beispieldaten: August 27.000, September 32.000, Oktober 31.000,
+// November 27.000 € (Stand 31.10. → November ist der laufende Monat).
+describe("Insights – Plan je Monat (Personalplanung)", () => {
+  const texts = (list: { level: string; text: string }[]) =>
+    list.map((i) => `${i.level}: ${i.text.replace(/\u00a0/g, " ")}`);
+
+  it("vergleicht abgerechnet bzw. erwartet mit dem Plan", () => {
+    const months = planMonths(sampleResult());
+    expect(months.map((m) => [m.month, m.status, m.plan, m.actual, m.forecast, m.diff])).toEqual([
+      ["2026-08", "completed", 27_000, 24_557.5, 0, -2_442.5],
+      ["2026-09", "completed", 32_000, 34_400, 0, 2_400],
+      ["2026-10", "completed", 31_000, 30_526.25, 0, -473.75],
+      ["2026-11", "current", 27_000, 0, 23_362.3, expect.closeTo(-3_637.7, 6)],
+    ]);
+    expect(months[0].planToDate).toBe(27_000);
+    expect(months[3]).toMatchObject({ planToDate: 0, expected: 23_362.3 });
+    expect(months[3].ratio).toBeCloseTo(0.86527, 5);
+    expect(planTotals(months)).toEqual({ count: 3, plan: 90_000, actual: 89_483.75, diff: -516.25, reached: 1 });
+    expect(planTotals([])).toEqual({ count: 0, plan: 0, actual: 0, diff: 0, reached: 0 });
+  });
+
+  it("ordnet Monate als künftig ein und rechnet ohne Plan-Betrag kein Verhältnis", () => {
+    const r = sampleResult();
+    const december = r.forecast.months.find((m) => m.month === "2026-12")!;
+    december.planned_net = 0;
+    december.planned_to_date = 0;
+    const months = planMonths(r);
+    expect(months.at(-1)).toMatchObject({ month: "2026-12", status: "future", diff: 24_267.22, ratio: null });
+  });
+
+  it("meldet Abweichungen über ±10 % für den laufenden und den letzten abgeschlossenen Monat", () => {
+    const r = sampleResult();
+    expect(texts(planInsights(r, planMonths(r)))).toEqual([
+      "warning: November 2026: laut Prognose 23.362 € – 3.638 € (13 %) unter Plan (27.000 €).",
+    ]);
+
+    const month = (key: string) => r.forecast.months.find((m) => m.month === key)!;
+    month("2026-11").planned_net = 21_000; // erwartet 111 % des Plans
+    month("2026-10").planned_net = 34_000; // abgerechnet 89,8 %
+    expect(texts(planInsights(r, planMonths(r)))).toEqual([
+      "info: November 2026: laut Prognose 23.362 € – 2.362 € (11 %) über Plan (21.000 €).",
+      "warning: Oktober 2026: abgerechnet 30.526 € – 3.474 € (10 %) unter Plan (34.000 €).",
+    ]);
+    month("2026-10").planned_net = 27_000; // abgerechnet 113 %
+    month("2026-11").planned_net = 22_000; // 106 % → kein Hinweis
+    expect(texts(planInsights(r, planMonths(r)))).toEqual([
+      "info: Oktober 2026: abgerechnet 30.526 € – 3.526 € (13 %) über Plan (27.000 €).",
+    ]);
+    month("2026-10").planned_net = 0; // ohne Betrag kein Verhältnis
+    expect(planInsights(r, planMonths(r))).toEqual([]);
+  });
+
+  it("erinnert an den fehlenden Plan des laufenden Monats – nur wenn Pläne genutzt werden", () => {
+    const r = sampleResult();
+    r.forecast.months.find((m) => m.month === "2026-11")!.planned_net = null;
+    expect(texts(planInsights(r, planMonths(r)))).toEqual([
+      "info: Für November 2026 ist noch kein Plan eingetragen – unter „Projekt bearbeiten“ → „Planung“ ergänzen.",
+    ]);
+    // laufender Monat außerhalb der Prognose-Monate (Stand 31.12.) → keine Erinnerung
+    r.forecast.from = "2027-01-01";
+    expect(planInsights(r, planMonths(r))).toEqual([]);
+    for (const m of r.forecast.months) m.planned_net = null;
+    expect(planMonths(r)).toEqual([]);
+    expect(planInsights(r, [])).toEqual([]);
   });
 });

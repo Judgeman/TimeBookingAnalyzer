@@ -9,7 +9,7 @@ import {
   formatNumber,
   formatPercent,
 } from "../../lib/format";
-import { DeviationChart } from "./DeviationChart";
+import { DeviationChart, PLAN_LABELS } from "./DeviationChart";
 import { activeBudgetIndex, dataEndOf, monthEnd } from "./forecast";
 import {
   completedMonths,
@@ -17,6 +17,9 @@ import {
   extremeMonth,
   insights,
   personPace,
+  planInsights,
+  planMonths,
+  planTotals,
   RECENT_MONTHS,
   selectedBudgetMonths,
   teamPace,
@@ -24,6 +27,8 @@ import {
   vacationInsights,
   type BudgetSelection,
   type Extreme,
+  type Insight,
+  type PlanMonth,
 } from "./insights";
 import { styles } from "./styles";
 
@@ -53,16 +58,27 @@ export function InsightsView({ result }: Props) {
   const months = completedMonths(result);
   const pace = teamPace(result);
   const persons = personPace(result);
+  const plans = planMonths(result);
+  const planHints = planInsights(result, plans);
   const hints = [
+    ...planHints,
     ...insights(pace, persons),
     ...vacationInsights(result.vacation, dataEndOf(result.forecast)),
   ];
 
   if (months.length === 0) {
     return (
-      <p className="rounded-md bg-slate-100 px-4 py-3 text-sm text-slate-600">
-        Noch kein abgeschlossener Monat – Insights gibt es ab dem ersten vollständigen Monat.
-      </p>
+      <div className="space-y-6">
+        <p className="rounded-md bg-slate-100 px-4 py-3 text-sm text-slate-600">
+          Noch kein abgeschlossener Monat – Insights gibt es ab dem ersten vollständigen Monat.
+        </p>
+        {plans.length > 0 && (
+          <>
+            <Hints hints={planHints} />
+            <PlanSection result={result} months={plans} />
+          </>
+        )}
+      </div>
     );
   }
 
@@ -83,24 +99,11 @@ export function InsightsView({ result }: Props) {
         {" "}(der laufende Monat zählt erst, wenn er vollständig ist).
       </p>
 
-      {hints.length > 0 && (
-        <section aria-label="Hinweise" className="space-y-2">
-          {hints.map((h) => (
-            <p
-              key={h.text}
-              className={`rounded-md px-4 py-2 text-sm ${
-                h.level === "warning" ? "bg-amber-50 text-amber-950" : "bg-sky-50 text-sky-950"
-              }`}
-            >
-              <span aria-hidden className="mr-1.5">{h.level === "warning" ? "⚠" : "ℹ"}</span>
-              <span className="sr-only">{h.level === "warning" ? "Achtung: " : "Hinweis: "}</span>
-              {h.text}
-            </p>
-          ))}
-        </section>
-      )}
+      <Hints hints={hints} />
 
       <CurrentMissingSection result={result} />
+
+      <PlanSection result={result} months={plans} />
 
       <section>
         <h3 className={styles.heading}>Rekord-Monate (Team)</h3>
@@ -231,6 +234,7 @@ export function InsightsView({ result }: Props) {
         <summary className="cursor-pointer font-medium text-slate-700">Kennzahlen erklärt</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li><strong>Pace (Team)</strong>: Ø abgerechnet je abgeschlossenem Monat im Verhältnis zum Richtwert (Budget ÷ Monate). Über {pct(THRESHOLDS.paceHigh)} → Hinweis „Überziehung“, unter {pct(THRESHOLDS.paceLow)} → „liegen gelassen“.</li>
+          <li><strong>Plan je Monat</strong> (Personalplanung, im Projekt unter „Planung“ eingetragen): abgerechnet (laufender und künftige Monate: + Prognose) − Plan. Im laufenden Monat zusätzlich abgerechnet bis zum Stand gegenüber dem Plan anteilig nach Werktagen. Hinweis unter {pct(THRESHOLDS.planLow)} bzw. über {pct(THRESHOLDS.planHigh)} des Plans (laufender und zuletzt abgeschlossener Monat).</li>
           <li><strong>Nötig je Restmonat</strong>: (Budget − bisher abgerechnet) ÷ offene Monate – so viel darf je Monat noch abgerufen werden, um genau im Budget zu landen.</li>
           <li><strong>Abrechnungsquote</strong>: abrechenbare Stunden ÷ Soll netto; über 100 % = mehr abgerechnet als vertraglich verfügbar (Überstunden). Hinweis, wenn die letzten {RECENT_MONTHS} Monate {pct(THRESHOLDS.utilizationDrop)}-Punkte unter dem Jahr liegen.</li>
           <li><strong>€ je gearbeitete Stunde</strong>: abgerechnet ÷ gearbeitet – sinkt, wenn viel nicht abrechenbare Arbeit anfällt.</li>
@@ -242,6 +246,133 @@ export function InsightsView({ result }: Props) {
         </ul>
       </details>
     </div>
+  );
+}
+
+function Hints({ hints }: { hints: Insight[] }) {
+  if (hints.length === 0) return null;
+  return (
+    <section aria-label="Hinweise" className="space-y-2">
+      {hints.map((h) => (
+        <p
+          key={h.text}
+          className={`rounded-md px-4 py-2 text-sm ${
+            h.level === "warning" ? "bg-amber-50 text-amber-950" : "bg-sky-50 text-sky-950"
+          }`}
+        >
+          <span aria-hidden className="mr-1.5">{h.level === "warning" ? "⚠" : "ℹ"}</span>
+          <span className="sr-only">{h.level === "warning" ? "Achtung: " : "Hinweis: "}</span>
+          {h.text}
+        </p>
+      ))}
+    </section>
+  );
+}
+
+/** Plan je Monat (Personalplanung) gegenüber abgerechnet bzw. erwartet. */
+function PlanSection({ result, months }: { result: AuswertungResult; months: PlanMonth[] }) {
+  const dataEnd = dataEndOf(result.forecast);
+  const current = months.find((m) => m.status === "current");
+  const completed = months.filter((m) => m.status === "completed");
+  const totals = planTotals(months);
+  const tone = (diff: number) => (diff < -0.005 ? "text-red-700" : "text-emerald-700");
+  const ofPlan = (m: PlanMonth) => (m.ratio === null ? "" : ` (${pct(m.ratio)} des Plans)`);
+  return (
+    <section className="space-y-4">
+      <h3 className={styles.heading}>Plan je Monat (Personalplanung)</h3>
+      {months.length === 0 ? (
+        <p className="rounded-md bg-slate-100 px-4 py-3 text-sm text-slate-600">
+          Kein Plan eingetragen – unter „Projekt bearbeiten“ → „Planung“ je Monat den Plan aus der
+          Personalplanung (netto) eintragen, um ihn hier mit dem Ist zu vergleichen.
+        </p>
+      ) : (
+        <>
+          <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {current && (
+              <>
+                <Tile
+                  label={`${formatMonth(current.month)} erwartet`}
+                  note={`Plan ${formatEuro(current.plan)} · ${signedEuro(current.diff)}${ofPlan(current)}`}
+                >
+                  <span className={tone(current.diff)}>{formatEuro(current.expected)}</span>
+                </Tile>
+                {(current.planToDate > 0 || current.actual > 0) && (
+                  <Tile
+                    label={`Abgerechnet bis ${formatDate(dataEnd)}`}
+                    note={`Plan anteilig (Werktage) ${formatEuro(current.planToDate)} · ${signedEuro(current.actual - current.planToDate)}`}
+                  >
+                    {formatEuro(current.actual)}
+                  </Tile>
+                )}
+              </>
+            )}
+            {totals.count > 0 && (
+              <>
+                <Tile
+                  label={`Abgeschlossen (${totals.count} ${totals.count === 1 ? "Monat" : "Monate"})`}
+                  note={`${formatEuro(totals.actual)} statt ${formatEuro(totals.plan)}${
+                    totals.plan > 0 ? ` (${pct(totals.actual / totals.plan)} des Plans)` : ""
+                  }`}
+                >
+                  <span className={tone(totals.diff)}>{signedEuro(totals.diff)}</span>
+                </Tile>
+                <Tile label="Plan erreicht" note="abgeschlossene Monate mit Plan">
+                  {totals.reached} von {totals.count}
+                </Tile>
+              </>
+            )}
+          </dl>
+          {completed.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="mb-2 text-sm font-medium text-slate-700">Abgerechnet je Monat gegenüber dem Plan</p>
+              <DeviationChart
+                months={completed.map((m) => ({ month: m.month, actual: m.actual, target: m.plan, diff: m.diff }))}
+                ariaLabel="Abweichung des Abgerechneten vom Plan je Monat"
+                labels={PLAN_LABELS}
+              />
+            </div>
+          )}
+          <div className={styles.tableWrap}>
+            <table className="w-full text-sm">
+              <thead className={styles.thead}>
+                <tr>
+                  <th className={styles.th}>Monat</th>
+                  <th className={styles.thNum}>Plan</th>
+                  <th className={styles.thNum}>Abgerechnet</th>
+                  <th className={styles.thNum}>Prognose</th>
+                  <th className={styles.thNum}>Erwartet</th>
+                  <th className={styles.thNum}>Abweichung</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {months.map((m) => (
+                  <tr key={m.month} className={m.status === "future" ? "text-slate-600" : ""}>
+                    <td className={styles.td}>
+                      {formatMonth(m.month)}
+                      {m.status !== "completed" && (
+                        <span className="block text-xs text-slate-500">
+                          {m.status === "current" ? `laufend · abgerechnet bis ${formatDate(dataEnd)}` : "nur Prognose"}
+                        </span>
+                      )}
+                    </td>
+                    <td className={styles.tdNum}>{formatEuro(m.plan)}</td>
+                    <td className={styles.tdNum}>{m.actual ? formatEuro(m.actual) : "–"}</td>
+                    <td className={styles.tdNum}>{m.forecast ? formatEuro(m.forecast) : "–"}</td>
+                    <td className={`${styles.tdNum} font-semibold text-slate-900`}>{formatEuro(m.expected)}</td>
+                    <td className={`${styles.tdNum} ${tone(m.diff)}`}>
+                      {signedEuro(m.diff)}
+                      {m.ratio !== null && (
+                        <span className="block text-xs text-slate-500">{pct(m.ratio)} des Plans</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

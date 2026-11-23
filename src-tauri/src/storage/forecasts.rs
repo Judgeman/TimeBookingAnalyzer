@@ -177,6 +177,8 @@ mod tests {
             actual_hours: 0.0,
             forecast_net: forecast,
             forecast_hours: 0.0,
+            planned_net: None,
+            planned_to_date: None,
         };
         let forecast = Forecast {
             from: d(9, 14),

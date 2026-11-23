@@ -142,12 +142,9 @@ fn build_until(
         let mut missing_rate = Missing::default();
 
         for day in from.iter_days().take_while(|d| *d <= to) {
-            let holidays = holiday_sets.entry(day.year()).or_insert_with(|| {
-                holidays::holidays(day.year(), &config.holidays.region, &config.holidays.custom)
-                    .into_iter()
-                    .map(|h| h.date)
-                    .collect()
-            });
+            let holidays = holiday_sets
+                .entry(day.year())
+                .or_insert_with(|| holiday_set(config, day.year()));
             if !soll::is_workday(day, holidays) || !member.is_assigned(day) {
                 continue;
             }
@@ -262,12 +259,21 @@ fn build_until(
             let key = super::month_key(start);
             let (actual_net, actual_hours) = actual.get(&key).copied().unwrap_or_default();
             let (forecast_net, forecast_hours) = by_month.get(&key).copied().unwrap_or_default();
+            let planned_net = config
+                .monthly_plans
+                .iter()
+                .find(|p| p.month == key)
+                .map(|p| p.amount);
+            let planned_to_date = planned_net
+                .map(|plan| plan * month_share(start, data_end, config, &mut holiday_sets));
             ForecastMonth {
                 month: key,
                 actual_net: round2(actual_net),
                 actual_hours: round2(actual_hours),
                 forecast_net: round2(forecast_net),
                 forecast_hours: round2(forecast_hours),
+                planned_net: planned_net.map(round2),
+                planned_to_date: planned_to_date.map(round2),
             }
         })
         .collect::<Vec<_>>();
@@ -382,6 +388,46 @@ fn target_to_date(start: NaiveDate, end: NaiveDate, data_end: NaiveDate, monthly
     monthly * (full + f64::from(data_end.day()) / days_in_month)
 }
 
+/// Anteil des Monats von `start` bis zum Stand der Daten nach Werktagen: 0 vor
+/// Monatsbeginn, 1 ab Monatsende; Monat ohne Werktag → nach Kalendertagen.
+fn month_share(
+    start: NaiveDate,
+    data_end: NaiveDate,
+    config: &ProjectConfig,
+    holiday_sets: &mut HashMap<i32, HashSet<NaiveDate>>,
+) -> f64 {
+    let end = month_end(start);
+    if data_end < start {
+        return 0.0;
+    }
+    if data_end >= end {
+        return 1.0;
+    }
+    let holidays = holiday_sets
+        .entry(start.year())
+        .or_insert_with(|| holiday_set(config, start.year()));
+    let workdays = |until: NaiveDate| {
+        start
+            .iter_days()
+            .take_while(|d| *d <= until)
+            .filter(|d| soll::is_workday(*d, holidays))
+            .count() as f64
+    };
+    let total = workdays(end);
+    if total == 0.0 {
+        return f64::from(data_end.day()) / f64::from(end.day());
+    }
+    workdays(data_end) / total
+}
+
+/// Feiertage (inkl. eigener freier Tage) eines Jahres.
+fn holiday_set(config: &ProjectConfig, year: i32) -> HashSet<NaiveDate> {
+    holidays::holidays(year, &config.holidays.region, &config.holidays.custom)
+        .into_iter()
+        .map(|h| h.date)
+        .collect()
+}
+
 /// Monatsanfänge von `from` bis `to` (jeweils der Monat des Datums).
 fn month_starts(from: NaiveDate, to: NaiveDate) -> impl Iterator<Item = NaiveDate> {
     let first = from.with_day(1).expect("Monatsanfang");
@@ -410,8 +456,8 @@ fn round4(value: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::models::config::{
-        BudgetPeriod, ExportFormat, Guest, HolidayConfig, PlannedAbsenceKind, RatePeriod,
-        TeamMember, WorkingHoursPeriod, default_billing_rules,
+        BudgetPeriod, ExportFormat, Guest, HolidayConfig, MonthlyPlan, PlannedAbsenceKind,
+        RatePeriod, TeamMember, WorkingHoursPeriod, default_billing_rules,
     };
 
     const ERIKA: &str = "Erika Mustermann";
@@ -483,6 +529,7 @@ mod tests {
                 to: "2026-03".into(),
                 amount: 30_000.0,
             }],
+            monthly_plans: vec![],
             data_source: Default::default(),
         }
     }
@@ -584,6 +631,58 @@ mod tests {
         // 21.230 € nach dem 20.02., dann 540 €/Werktag → 17. Werktag im März
         assert_eq!(budget.exhausted_on, Some(d(3, 24)));
         assert!(forecast.notes.is_empty(), "{:?}", forecast.notes);
+    }
+
+    #[test]
+    fn monthly_plan_per_month_and_pro_rata_to_date() {
+        let mut plain = run(&config()).months;
+        let mut config = config();
+        let plan = |month: &str, amount| MonthlyPlan {
+            month: month.into(),
+            amount,
+        };
+        config.monthly_plans = vec![
+            plan("2026-03", 11_000.126),
+            plan("2026-01", 12_000.0),
+            plan("2026-02", 9_000.0),
+            plan("2027-01", 5_000.0), // außerhalb der Prognose-Monate
+        ];
+        let forecast = run(&config);
+        let month = |key: &str| forecast.months.iter().find(|m| m.month == key).unwrap();
+        let plans = |key: &str| (month(key).planned_net, month(key).planned_to_date);
+        // Januar abgeschlossen → ganzer Plan
+        assert_eq!(plans("2026-01"), (Some(12_000.0), Some(12_000.0)));
+        // Februar bis Fr 13.02.: 10 von 20 Werktagen
+        assert_eq!(plans("2026-02"), (Some(9_000.0), Some(4_500.0)));
+        // März liegt nach dem Stand → noch nichts fällig
+        assert_eq!(plans("2026-03"), (Some(11_000.13), Some(0.0)));
+        assert_eq!(plans("2026-04"), (None, None));
+        assert!(forecast.months.iter().all(|m| m.month != "2027-01"));
+        // die Prognose selbst ändert der Plan nicht
+        for m in &mut plain {
+            assert_eq!((m.planned_net, m.planned_to_date), (None, None));
+            (m.planned_net, m.planned_to_date) = plans(&m.month);
+        }
+        assert_eq!(forecast.months, plain);
+    }
+
+    #[test]
+    fn month_share_counts_workdays_and_falls_back_to_calendar_days() {
+        let mut config = config();
+        let mut sets = HashMap::new();
+        // Mai 2026: 01.05., 14.05. (Himmelfahrt) und 25.05. (Pfingstmontag) frei →
+        // 18 Werktage, bis Fr 08.05. davon 5
+        let may = month_share(d(5, 1), d(5, 8), &config, &mut sets);
+        assert!((may - 5.0 / 18.0).abs() < 1e-12, "{may}");
+        assert_eq!(month_share(d(5, 1), d(4, 30), &config, &mut sets), 0.0);
+        assert_eq!(month_share(d(5, 1), d(5, 31), &config, &mut sets), 1.0);
+        // Februar komplett frei → nach Kalendertagen (13 von 28)
+        config.holidays.custom = d(2, 1)
+            .iter_days()
+            .take_while(|day| *day <= d(2, 28))
+            .collect();
+        let share = month_share(d(2, 1), d(2, 13), &config, &mut HashMap::new());
+        assert!((share - 13.0 / 28.0).abs() < 1e-12, "{share}");
     }
 
     #[test]

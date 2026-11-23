@@ -33,7 +33,7 @@ src/                        # React Frontend
     editor/
       TeamEditor.tsx        # Personen, Stundensätze, abw. Arbeitszeit, Einsatzzeitraum, Urlaubsanspruch
       GuestEditor.tsx       # Rolle „darf buchen“: Name + Stundensätze
-      PlanningEditor.tsx    # Budget-Zeiträume (Monate + Betrag), geplante Abwesenheiten
+      PlanningEditor.tsx    # Budget-Zeiträume (Monate + Betrag), Plan je Monat, geplante Abwesenheiten
       PeriodListEditor.tsx  # Zeiträume (Von/Bis/Wert)
       RulesEditor.tsx       # Abrechnungsregeln (Reihenfolge = Priorität)
     ExportSummary.tsx       # Übersicht über den eingelesenen Export (Tab „Import“)
@@ -53,12 +53,12 @@ src/                        # React Frontend
       OutsideBookings.tsx   # roter Hinweis: Projektbuchungen außerhalb des Teams
       GuestBookings.tsx     # neutraler Hinweis: Buchungen der Rolle „darf buchen“
       BillableMismatches.tsx # Hinweis: Billable-Spalte ≠ Abrechnungsregel (filterbar)
-      ForecastView.tsx      # Prognose: laufender Monat (+ Tag, an dem das Budget aufgebraucht ist),
-                            # Budget-Status (Prognose bis Ende = abgerechnet + Rest), Monate, Faktoren je Person
+      ForecastView.tsx      # Prognose: laufender Monat (+ Tag, an dem das Budget aufgebraucht ist, Plan),
+                            # Budget-Status (Prognose bis Ende = abgerechnet + Rest), Monate (+ Plan), Faktoren je Person
       BudgetChart.tsx       # SVG-Linien kumuliert: Ist, Prognose (gestrichelt), Richtwert, Budget
       forecast.ts           # Hilfen: kumulierte Kurven, aktives Budget, Stand der Daten
-      InsightsView.tsx      # Insights: Hinweise, Rekord-Monate, Pace Team/Person
-      DeviationChart.tsx    # Säulen „abgerechnet − Richtwert“ je Monat (Gegensatzpaar blau/rot)
+      InsightsView.tsx      # Insights: Hinweise, Plan je Monat, Rekord-Monate, Pace Team/Person
+      DeviationChart.tsx    # Säulen „abgerechnet − Richtwert“ bzw. „− Plan“ je Monat (Gegensatzpaar blau/rot)
       insights.ts           # Kennzahlen + Hinweis-Schwellen (THRESHOLDS), nur Frontend
       metrics.ts            # Kennzahl-Labels, Tooltips (Rechenregeln), Formatierung
   lib/
@@ -225,6 +225,7 @@ Jedes Projekt wird als JSON-Datei gespeichert:
       "kind": "vacation", "half_day": false }
   ],
   "budgets": [{ "from": "2026-01", "to": "2026-12", "amount": 360000 }],
+  "monthly_plans": [{ "month": "2026-11", "amount": 27000 }],
   "working_hours": [
     { "from": "2026-01-01", "to": "2026-06-30", "hours_per_day": 8.0 },
     { "from": "2026-07-01", "to": null, "hours_per_day": 7.5 }
@@ -265,6 +266,8 @@ Jedes Projekt wird als JSON-Datei gespeichert:
 }
 ```
 `data_source`: `"export"` (Standard, Export-Datei) oder `"projectforge"` (Abruf über die API).
+`monthly_plans`: Plan je Monat aus der Personalplanung (netto, € – Urlaub und geschätzte
+Krankheit sind dort schon eingerechnet), nur zum Vergleich; je Monat höchstens einmal, Betrag ≥ 0.
 `export_format.calendar` = optionale Spalten für den Wochenkalender (Beginn, Ende,
 Beschreibung; `null` = nicht verwenden; Standard D/E/M wie im ProjectForge-Export).
 `export_format.billable` ist optional (`null`/fehlend = Billable-Spalte nicht verwenden);
@@ -417,6 +420,20 @@ plus_krank = plus - sick_h_norm
   Tagen, erwartet = Ist + Prognose, Abweichung = erwartet − Budget, `exhausted_on` = erster
   Prognosetag, an dem Ist + kumulierte Prognose das Budget erreicht. Geplante Abwesenheiten
   (`planned_absences`) je Teammitglied, je Person ohne Überschneidung.
+- **Plan je Monat** (`monthly_plans`, Personalplanung; der Nutzer trägt am Monatsanfang den
+  Betrag netto ein): ändert die Prognose **nicht**. Je Prognose-Monat (`forecast.months`, also
+  Jahresanfang bzw. Budget-Beginn bis Prognose-Ende; Pläne außerhalb fehlen) `planned_net` und
+  `planned_to_date` = Plan bis zum Stand der Daten (Tag vor dem ersten Prognosetag): ganz für
+  abgeschlossene Monate, 0 für künftige, im laufenden Monat anteilig nach Werktagen (Mo–Fr ohne
+  Feiertage der Projekt-Region; Monat ohne Werktag → Kalendertage). Vergleich (Frontend,
+  `insights.ts` `planMonths`): erwartet = abgerechnet + Prognose (abgeschlossen: abgerechnet),
+  Abweichung = erwartet − Plan. UI: Tab „Prognose“ Kachel „Zum Plan (Personalplanung)“ im laufenden
+  Monat (erwartet − Plan, bisher vs. Plan anteilig) + Spalten „Plan“/„zum Plan“ in der
+  Monatstabelle; Tab „Insights“ Abschnitt „Plan je Monat“ (laufender Monat, Summe der
+  abgeschlossenen Monate, „Plan erreicht“, Säulen abgerechnet − Plan – unter Plan rot, darüber
+  blau –, Tabelle). Hinweise (`planInsights`): laufender Monat laut Prognose bzw. zuletzt
+  abgeschlossener Monat unter 90 % (Warnung) / über 110 % (Info) des Plans (`THRESHOLDS.planLow/
+  planHigh`); fehlt der Plan für den laufenden Monat, obwohl Pläne eingetragen sind → Erinnerung.
 - **Prognosegüte**: (1) nachgerechnet (`forecast::backtest`): je abgeschlossenem Monat M
   des Jahres eine Auswertung mit Stichtag = Stand = Ende M−1 und Prognose bis Ende M
   (heutige Konfiguration, Januar mit Faktoren des Vorjahres) → `backtest_net` vs. Ist (Rechnung
@@ -631,7 +648,8 @@ interface AuswertungResult {
                                   //   („HH:MM:SS“ | null), hours, mult, element, kost2art, location,
                                   //   description, kind ("work"|"vacation"|"sick"), invoiced
   forecast: Forecast;             // { from, to, reference_*, persons (Faktoren, Prognose h/€),
-                                  //   months (Ist/Prognose je Monat), budgets (BudgetStatus), notes }
+                                  //   months (Ist/Prognose je Monat, planned_net/planned_to_date | null),
+                                  //   budgets (BudgetStatus), notes }
   forecast_accuracy: AccuracyMonth[]; // { month, actual_net, backtest_net, recorded_net?, recorded_on? }
   vacation: VacationStatus[];     // { person, year, entitlement, carry_over, taken, planned, remaining }
   catch_up: CatchUp;              // { from, to, workdays, persons (Saldo, Arbeitstage, extra_per_day,

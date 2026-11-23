@@ -27,6 +27,8 @@ Für die Prognose: Budget 360.000 € für Januar–Dezember 2026 (Richtwert 30.
 laut Prognose um 7.494,52 € überzogen, aufgebraucht am 17.12.) und geplante Abwesenheiten
 (Erika Urlaub 23.–27.11., Max ½ Tag am 13.11. und Urlaub 21.–31.12.). Urlaubsanspruch 2026:
 Erika 30 Tage + 2 Übertrag (Rest 12), Max 28 Tage (Rest 9); Lena ohne Anspruch.
+Plan je Monat (Personalplanung): August 27.000 €, September 32.000 €, Oktober 31.000 € und
+November 27.000 € (laut Prognose 23.362,30 € → 13 % unter Plan, Hinweis in Insights).
 
 Zum Ausprobieren in der App: `beispiel-projekt.json` in den Projektordner kopieren
 und danach die `.xlsx` in das Fenster ziehen.

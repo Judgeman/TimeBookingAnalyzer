@@ -7,12 +7,13 @@ import {
   type BillingRule,
   type BudgetPeriod,
   type Guest,
+  type MonthlyPlan,
   type PlannedAbsence,
   type TeamMember,
   type WorkingHoursPeriod,
 } from "../../types/config";
 import { GuestEditor } from "./GuestEditor";
-import { monthCount, PlanningEditor } from "./PlanningEditor";
+import { monthCount, nextPlanMonth, PlanningEditor } from "./PlanningEditor";
 import { PeriodListEditor } from "./PeriodListEditor";
 import { RulesEditor } from "./RulesEditor";
 import { TeamEditor } from "./TeamEditor";
@@ -246,7 +247,15 @@ describe("PlanningEditor (Budget & Abwesenheiten)", () => {
         initial={[]}
         onChange={onBudgets}
         render={(budgets, set) => (
-          <PlanningEditor budgets={budgets} absences={[]} team={[]} onBudgets={set} onAbsences={() => {}} />
+          <PlanningEditor
+            budgets={budgets}
+            absences={[]}
+            plans={[]}
+            team={[]}
+            onBudgets={set}
+            onAbsences={() => {}}
+            onPlans={() => {}}
+          />
         )}
       />,
     );
@@ -265,6 +274,53 @@ describe("PlanningEditor (Budget & Abwesenheiten)", () => {
     vi.useRealTimers();
   });
 
+  it("schlägt für einen neuen Plan den laufenden bzw. nächsten Monat vor", () => {
+    const plan = (month: string) => ({ month, amount: 1 });
+    expect(nextPlanMonth([], "2026-11-23")).toBe("2026-11");
+    expect(nextPlanMonth([plan("2026-10")], "2026-11-23")).toBe("2026-11");
+    expect(nextPlanMonth([plan("2026-11")], "2026-11-23")).toBe("2026-12");
+    expect(nextPlanMonth([plan("2027-01"), plan("2026-11")], "2026-11-23")).toBe("2027-02");
+    expect(nextPlanMonth([plan("2026-12"), plan("2026-11")], "2026-12-01")).toBe("2027-01");
+    // unvollständige Eingaben zählen nicht
+    expect(nextPlanMonth([plan("2026-11"), plan("")], "2026-11-23")).toBe("2026-12");
+  });
+
+  it("erfasst den Plan je Monat aus der Personalplanung", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3));
+    const user = userEvent.setup();
+    const onPlans = vi.fn();
+    render(
+      <Stateful<MonthlyPlan[]>
+        initial={[]}
+        onChange={onPlans}
+        render={(plans, set) => (
+          <PlanningEditor
+            budgets={[]}
+            absences={[]}
+            plans={plans}
+            team={[]}
+            onBudgets={() => {}}
+            onAbsences={() => {}}
+            onPlans={set}
+          />
+        )}
+      />,
+    );
+    expect(screen.getByText("Kein Plan eingetragen.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "+ Monat" }));
+    expect(onPlans).toHaveBeenLastCalledWith([{ month: "2026-11", amount: 0 }]);
+    fireEvent.change(screen.getByLabelText("Plan netto"), { target: { value: "31000.5" } });
+    expect(onPlans).toHaveBeenLastCalledWith([{ month: "2026-11", amount: 31000.5 }]);
+    await user.click(screen.getByRole("button", { name: "+ Monat" }));
+    expect(onPlans.mock.calls.at(-1)![0][1]).toEqual({ month: "2026-12", amount: 0 });
+    fireEvent.change(screen.getAllByLabelText("Plan Monat")[1], { target: { value: "2027-01" } });
+    expect(onPlans.mock.calls.at(-1)![0][1]).toEqual({ month: "2027-01", amount: 0 });
+    await user.click(screen.getAllByTitle("Plan entfernen")[0]);
+    expect(onPlans).toHaveBeenLastCalledWith([{ month: "2027-01", amount: 0 }]);
+    vi.useRealTimers();
+  });
+
   it("erfasst geplante Abwesenheiten je Person", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3));
@@ -278,9 +334,11 @@ describe("PlanningEditor (Budget & Abwesenheiten)", () => {
           <PlanningEditor
             budgets={[]}
             absences={absences}
+            plans={[]}
             team={["Erika Mustermann", "Max Mustermann"]}
             onBudgets={() => {}}
             onAbsences={set}
+            onPlans={() => {}}
           />
         )}
       />,

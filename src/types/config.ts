@@ -26,6 +26,8 @@ export interface ProjectConfig {
   planned_absences: PlannedAbsence[];
   /** Budget-Zeiträume (ganze Monate) mit Betrag. */
   budgets: BudgetPeriod[];
+  /** Plan je Monat aus der Personalplanung (netto) – nur zum Vergleich mit dem Ist. */
+  monthly_plans: MonthlyPlan[];
   /** Quelle der Buchungen: Export-Datei (Standard) oder Abruf aus ProjectForge. */
   data_source?: DataSource;
 }
@@ -49,6 +51,14 @@ export interface BudgetPeriod {
   from: string;
   /** "2026-12" (einschließlich) */
   to: string;
+  /** Netto in EUR */
+  amount: number;
+}
+
+/** Plan eines Monats aus der Personalplanung (Urlaub, geschätzte Krankheit). */
+export interface MonthlyPlan {
+  /** "2026-11" */
+  month: string;
   /** Netto in EUR */
   amount: number;
 }
@@ -259,6 +269,7 @@ export function newProject(): ProjectConfig {
     missing_threshold_percent: 50,
     planned_absences: [],
     budgets: [],
+    monthly_plans: [],
     data_source: "export",
   };
 }

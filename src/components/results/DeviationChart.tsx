@@ -3,13 +3,47 @@ import { formatEuro, formatMonth } from "../../lib/format";
 import { niceTicks } from "./BudgetChart";
 import type { BudgetMonth } from "./insights";
 
-interface Props {
-  months: BudgetMonth[];
-  ariaLabel: string;
+/** Beschriftung und Farben je Vergleichsgröße (Richtwert des Budgets oder Plan). */
+export interface DeviationLabels {
+  /** Bezeichnung der Vergleichsgröße im Tooltip, z. B. „Richtwert“. */
+  target: string;
+  /** Legende bzw. Tooltip für Säulen darüber / darunter. */
+  above: string;
+  below: string;
+  aboveShort: string;
+  belowShort: string;
+  colors: { above: string; below: string };
 }
 
 /** Gegensatzpaar der Palette: unter Richtwert (liegen gelassen) / darüber (mehr abgerufen). */
 export const DEVIATION_COLORS = { below: "#2a78d6", above: "#e34948" };
+
+/** Budget: mehr abgerufen (rot) bzw. liegen gelassen (blau). */
+export const BUDGET_LABELS: DeviationLabels = {
+  target: "Richtwert",
+  above: "mehr abgerufen als Richtwert",
+  below: "liegen gelassen",
+  aboveShort: "mehr abgerufen",
+  belowShort: "liegen gelassen",
+  colors: DEVIATION_COLORS,
+};
+
+/** Plan (Personalplanung): darunter ist das Problem → rot, darüber blau. */
+export const PLAN_LABELS: DeviationLabels = {
+  target: "Plan",
+  above: "über Plan",
+  below: "unter Plan",
+  aboveShort: "über Plan",
+  belowShort: "unter Plan",
+  colors: { above: DEVIATION_COLORS.below, below: DEVIATION_COLORS.above },
+};
+
+interface Props {
+  months: BudgetMonth[];
+  ariaLabel: string;
+  /** Standard: Budget-Richtwert. */
+  labels?: DeviationLabels;
+}
 
 const H = 220;
 const M = { top: 22, right: 16, bottom: 28, left: 76 };
@@ -24,11 +58,11 @@ const euro0 = new Intl.NumberFormat("de-DE", {
 });
 
 /**
- * Säulen „abgerechnet − Richtwert“ je Monat, von einer Nulllinie aus: nach oben
+ * Säulen „abgerechnet − Richtwert“ (bzw. − Plan) je Monat, von einer Nulllinie aus: nach oben
  * mehr abgerufen, nach unten liegen gelassen. Beschriftet sind nur die beiden
  * Extreme; jede Säule zeigt ihre Werte bei Hover und Fokus.
  */
-export function DeviationChart({ months, ariaLabel }: Props) {
+export function DeviationChart({ months, ariaLabel, labels: text = BUDGET_LABELS }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(720);
   const [active, setActive] = useState<number | null>(null);
@@ -71,10 +105,10 @@ export function DeviationChart({ months, ariaLabel }: Props) {
     <figure className="space-y-2">
       <figcaption className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
         <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: DEVIATION_COLORS.above }} /> mehr abgerufen als Richtwert
+          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: text.colors.above }} /> {text.above}
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: DEVIATION_COLORS.below }} /> liegen gelassen
+          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: text.colors.below }} /> {text.below}
         </span>
       </figcaption>
       <div className="relative" ref={box}>
@@ -102,7 +136,7 @@ export function DeviationChart({ months, ariaLabel }: Props) {
                 key={m.month}
                 tabIndex={0}
                 role="button"
-                aria-label={`${formatMonth(m.month)}: ${euro0.format(m.diff)} zum Richtwert`}
+                aria-label={`${formatMonth(m.month)}: ${euro0.format(m.diff)} zum ${text.target}`}
                 onPointerEnter={() => setActive(i)}
                 onPointerLeave={() => setActive(null)}
                 onFocus={() => setActive(i)}
@@ -113,7 +147,7 @@ export function DeviationChart({ months, ariaLabel }: Props) {
                 <rect x={cx(i) - slot / 2} y={M.top} width={slot} height={PLOT_H} fill="transparent" />
                 <path
                   d={d}
-                  fill={above ? DEVIATION_COLORS.above : DEVIATION_COLORS.below}
+                  fill={above ? text.colors.above : text.colors.below}
                   opacity={active === null || active === i ? 1 : 0.55}
                 />
                 {extremes.has(m.month) && (
@@ -152,11 +186,11 @@ export function DeviationChart({ months, ariaLabel }: Props) {
             </p>
             <p className="tabular-nums">
               <span className="font-semibold text-slate-900">{formatEuro(current.target)}</span>{" "}
-              <span className="text-slate-500">Richtwert</span>
+              <span className="text-slate-500">{text.target}</span>
             </p>
             <p className="tabular-nums">
               <span className="font-semibold text-slate-900">{euro0.format(current.diff)}</span>{" "}
-              <span className="text-slate-500">{current.diff >= 0 ? "mehr abgerufen" : "liegen gelassen"}</span>
+              <span className="text-slate-500">{current.diff >= 0 ? text.aboveShort : text.belowShort}</span>
             </p>
           </div>
         )}

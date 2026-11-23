@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { PlannedAbsence } from "../../types/config";
-import type { AccuracyMonth, BudgetStatus, Forecast } from "../../types/results";
+import type { AccuracyMonth, BudgetStatus, Forecast, ForecastMonth } from "../../types/results";
 import {
   formatDate,
   formatEuro,
@@ -30,6 +30,9 @@ interface Props {
   /** Prognosegüte je abgeschlossenem Monat. */
   accuracy?: AccuracyMonth[];
 }
+
+/** Spalten der Kacheln im laufenden Monat (Tailwind braucht feste Klassennamen). */
+const TILE_COLUMNS: Record<number, string> = { 3: "lg:grid-cols-3", 4: "lg:grid-cols-4", 5: "lg:grid-cols-5" };
 
 const monthRange = (from: string, to: string) =>
   `${formatMonth(from)} – ${formatMonth(to)}`;
@@ -65,7 +68,11 @@ export function ForecastView({ forecast, plannedAbsences = [], accuracy = [] }: 
       {current && (
         <section>
           <h3 className={styles.heading}>Rechnung {formatMonth(current.month)} (laufender Monat)</h3>
-          <dl className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${activeBudget ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+          <dl
+            className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+              TILE_COLUMNS[3 + (activeBudget ? 1 : 0) + (current.planned_net !== null ? 1 : 0)]
+            }`}
+          >
             <Tile label={`Abgerechnet bis ${formatDate(dataEnd)}`}>{formatEuro(current.actual_net)}</Tile>
             <Tile label="Prognose für den Rest" note={`${formatHours(current.forecast_hours)} h`}>
               {formatEuro(current.forecast_net)}
@@ -73,6 +80,7 @@ export function ForecastView({ forecast, plannedAbsences = [], accuracy = [] }: 
             <Tile label="Erwartet netto" strong>
               {formatEuro(current.actual_net + current.forecast_net)}
             </Tile>
+            {current.planned_net !== null && <PlanTile month={current} dataEnd={dataEnd} />}
             {activeBudget && <BudgetEndTile budget={activeBudget} month={current.month} />}
           </dl>
         </section>
@@ -235,6 +243,11 @@ export function ForecastView({ forecast, plannedAbsences = [], accuracy = [] }: 
             Prognose erst nach der letzten davon (mit Hinweis).
           </li>
           <li>Richtwert = Budget ÷ Anzahl Monate; Abweichung = Abgerechnet + Prognose − Budget.</li>
+          <li>
+            <strong>Plan</strong> (Personalplanung, je Monat im Projekt eingetragen): Abweichung =
+            Abgerechnet + Prognose − Plan; im laufenden Monat zusätzlich der Plan anteilig nach
+            Werktagen bis zum Stand. Der Plan ändert die Prognose nicht.
+          </li>
         </ul>
       </details>
     </div>
@@ -294,6 +307,22 @@ function BudgetSummary({ budget, dataEnd }: { budget: BudgetStatus; dataEnd: str
   );
 }
 
+/** Plan des laufenden Monats: erwartet − Plan, dazu bisher gegenüber dem Plan anteilig. */
+function PlanTile({ month, dataEnd }: { month: ForecastMonth; dataEnd: string }) {
+  const plan = month.planned_net ?? 0;
+  const expected = month.actual_net + month.forecast_net;
+  const toDate = month.planned_to_date ?? 0;
+  const notes = [`Plan ${formatEuro(plan)}${plan > 0 ? ` (erwartet ${formatPercent((expected / plan) * 100)})` : ""}`];
+  if (toDate > 0 || month.actual_net > 0) {
+    notes.push(`bis ${formatDate(dataEnd)} ${signed(month.actual_net - toDate)} zum Plan anteilig (${formatEuro(toDate)})`);
+  }
+  return (
+    <Tile label="Zum Plan (Personalplanung)" note={notes.join(" · ")}>
+      <span className={expected - plan < -0.005 ? "text-red-700" : "text-emerald-700"}>{signed(expected - plan)}</span>
+    </Tile>
+  );
+}
+
 /** Wann das Budget laut Prognose aufgebraucht ist (für den laufenden Monat). */
 function BudgetEndTile({ budget, month }: { budget: BudgetStatus; month: string }) {
   const period = `Budget ${formatMonth(budget.from)} – ${formatMonth(budget.to)}`;
@@ -333,6 +362,7 @@ function MonthTable({
 }) {
   let cumulative = 0;
   let target = 0;
+  const withPlan = months.some((m) => m.planned_net !== null);
   return (
     <div className={styles.tableWrap}>
       <table className="w-full text-sm">
@@ -342,6 +372,12 @@ function MonthTable({
             <th className={styles.thNum}>Abgerechnet</th>
             <th className={styles.thNum}>Prognose</th>
             <th className={styles.thNum}>Summe</th>
+            {withPlan && (
+              <>
+                <th className={styles.thNum} title="Plan netto laut Personalplanung">Plan</th>
+                <th className={styles.thNum} title="Summe − Plan">zum Plan</th>
+              </>
+            )}
             <th className={styles.thNum}>kumuliert</th>
             {budget && (
               <>
@@ -373,6 +409,20 @@ function MonthTable({
                 <td className={styles.tdNum}>{m.actual_net ? formatEuro(m.actual_net) : "–"}</td>
                 <td className={styles.tdNum}>{m.forecast_net ? formatEuro(m.forecast_net) : "–"}</td>
                 <td className={`${styles.tdNum} font-semibold text-slate-900`}>{formatEuro(sum)}</td>
+                {withPlan &&
+                  (m.planned_net === null ? (
+                    <>
+                      <td className={`${styles.tdNum} text-slate-400`}>–</td>
+                      <td className={`${styles.tdNum} text-slate-400`}>–</td>
+                    </>
+                  ) : (
+                    <>
+                      <td className={styles.tdNum}>{formatEuro(m.planned_net)}</td>
+                      <td className={`${styles.tdNum} ${sum - m.planned_net < -0.005 ? "text-red-700" : "text-emerald-700"}`}>
+                        {signed(sum - m.planned_net)}
+                      </td>
+                    </>
+                  ))}
                 <td className={styles.tdNum}>{formatEuro(cumulative)}</td>
                 {budget && (
                   <>

@@ -5,6 +5,7 @@ import type {
   PeriodData,
   VacationStatus,
 } from "../../types/results";
+import { formatMonth } from "../../lib/format";
 import { activeBudgetIndex, dataEndOf, monthEnd } from "./forecast";
 
 /**
@@ -27,6 +28,9 @@ export const THRESHOLDS = {
   /** Mindestens 5 offene Urlaubstage in den letzten 3 Monaten des Jahres. */
   vacationOpenDays: 5,
   vacationMonthsLeft: 3,
+  /** Plan je Monat: abgerechnet bzw. erwartet unter 90 % bzw. über 110 % des Plans. */
+  planLow: 0.9,
+  planHigh: 1.1,
 };
 
 /** Zahl der Monate für „zuletzt“. */
@@ -328,5 +332,106 @@ export function vacationInsights(vacation: VacationStatus[], dataEnd: string): I
       });
     }
   }
+  return list;
+}
+
+export interface PlanMonth {
+  month: string;
+  /** abgeschlossen, laufend (enthält den ersten Prognosetag) oder künftig */
+  status: "completed" | "current" | "future";
+  /** Plan netto aus der Personalplanung. */
+  plan: number;
+  /** Plan bis zum Stand der Daten (im laufenden Monat anteilig nach Werktagen). */
+  planToDate: number;
+  /** Abgerechnet bis zum Stand der Daten. */
+  actual: number;
+  /** Prognose für den Rest des Monats. */
+  forecast: number;
+  /** Abgerechnet + Prognose (abgeschlossene Monate: abgerechnet). */
+  expected: number;
+  /** Erwartet − Plan (positiv = über Plan). */
+  diff: number;
+  /** Erwartet ÷ Plan; `null` ohne Plan-Betrag. */
+  ratio: number | null;
+}
+
+/** Monate mit Plan (Personalplanung) innerhalb der Prognose-Monate, aufsteigend. */
+export function planMonths(result: AuswertungResult): PlanMonth[] {
+  const dataEnd = dataEndOf(result.forecast);
+  const current = result.forecast.from.slice(0, 7);
+  return result.forecast.months.flatMap((m) => {
+    if (m.planned_net === null) return [];
+    const expected = m.actual_net + m.forecast_net;
+    const status = monthEnd(m.month) <= dataEnd ? "completed" : m.month === current ? "current" : "future";
+    return [
+      {
+        month: m.month,
+        status,
+        plan: m.planned_net,
+        planToDate: m.planned_to_date ?? 0,
+        actual: m.actual_net,
+        forecast: m.forecast_net,
+        expected,
+        diff: expected - m.planned_net,
+        ratio: m.planned_net > 0 ? expected / m.planned_net : null,
+      },
+    ];
+  });
+}
+
+export interface PlanTotals {
+  count: number;
+  plan: number;
+  actual: number;
+  diff: number;
+  /** Monate mit abgerechnet ≥ Plan. */
+  reached: number;
+}
+
+/** Summen der abgeschlossenen Monate mit Plan. */
+export function planTotals(months: PlanMonth[]): PlanTotals {
+  const done = months.filter((m) => m.status === "completed");
+  const plan = done.reduce((a, m) => a + m.plan, 0);
+  const actual = done.reduce((a, m) => a + m.actual, 0);
+  return {
+    count: done.length,
+    plan,
+    actual,
+    diff: actual - plan,
+    reached: done.filter((m) => m.diff >= -0.005).length,
+  };
+}
+
+/**
+ * Hinweise zum Plan: laufender Monat (laut Prognose) und zuletzt
+ * abgeschlossener Monat außerhalb von ±10 %; fehlt der Plan für den laufenden
+ * Monat, eine Erinnerung (nur wenn überhaupt Pläne eingetragen sind).
+ */
+export function planInsights(result: AuswertungResult, months: PlanMonth[]): Insight[] {
+  if (months.length === 0) return [];
+  const list: Insight[] = [];
+  const check = (m: PlanMonth, verb: string) => {
+    if (m.ratio === null) return;
+    const value = `${formatMonth(m.month)}: ${verb} ${euro(m.expected)}`;
+    const share = pct(Math.abs(m.diff) / m.plan);
+    if (m.ratio < THRESHOLDS.planLow) {
+      list.push({ level: "warning", text: `${value} – ${euro(-m.diff)} (${share}) unter Plan (${euro(m.plan)}).` });
+    } else if (m.ratio > THRESHOLDS.planHigh) {
+      list.push({ level: "info", text: `${value} – ${euro(m.diff)} (${share}) über Plan (${euro(m.plan)}).` });
+    }
+  };
+  const currentKey = result.forecast.from.slice(0, 7);
+  const current = months.find((m) => m.status === "current");
+  if (current) {
+    check(current, "laut Prognose");
+  } else if (result.forecast.months.some((m) => m.month === currentKey)) {
+    list.push({
+      level: "info",
+      text: `Für ${formatMonth(currentKey)} ist noch kein Plan eingetragen – unter „Projekt bearbeiten“ → „Planung“ ergänzen.`,
+    });
+  }
+  const lastCompleted = completedMonths(result).at(-1);
+  const last = months.find((m) => m.month === lastCompleted);
+  if (last) check(last, "abgerechnet");
   return list;
 }

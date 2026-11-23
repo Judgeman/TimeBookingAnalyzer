@@ -72,6 +72,43 @@ describe("ForecastView", () => {
     expect(screen.getByText(/kein\s+Tag zählt doppelt/)).toBeInTheDocument();
   });
 
+  it("Plan (Personalplanung): Kachel im laufenden Monat und Spalten in der Monatstabelle", () => {
+    const norm = (el: Element) => el.textContent!.replace(/\s/g, " ");
+    const { unmount } = render(<ForecastView forecast={sampleResult().forecast} />);
+    const plan = screen.getByText("Zum Plan (Personalplanung)").closest("div")!;
+    expect(norm(plan)).toBe("Zum Plan (Personalplanung)−3.637,70 €Plan 27.000,00 € (erwartet 86,5 %)");
+    expect(within(plan).getByText(/3\.637,70/)).toHaveClass("text-red-700");
+    expect(plan.closest("dl")).toHaveClass("lg:grid-cols-5");
+    const row = (month: string) => norm(screen.getByText(month).closest("tr")!);
+    expect(row("August 2026")).toContain("24.557,50 €27.000,00 €−2.442,50 €");
+    expect(row("September 2026")).toContain("34.400,00 €32.000,00 €+2.400,00 €");
+    expect(row("November 2026")).toContain("23.362,30 €27.000,00 €−3.637,70 €");
+    expect(row("Juli 2026")).toContain("28.311,25 €––");
+    unmount();
+
+    // Stand mitten im Monat: bisher abgerechnet gegenüber dem Plan anteilig
+    const forecast = sampleResult().forecast;
+    forecast.from = "2026-11-16";
+    const november = forecast.months.find((m) => m.month === "2026-11")!;
+    Object.assign(november, { actual_net: 12_000, forecast_net: 16_000, planned_to_date: 13_500 });
+    forecast.budgets = [];
+    const second = render(<ForecastView forecast={forecast} />);
+    const tile = screen.getByText("Zum Plan (Personalplanung)").closest("div")!;
+    expect(norm(tile)).toBe(
+      "Zum Plan (Personalplanung)+1.000,00 €Plan 27.000,00 € (erwartet 103,7 %) · bis 15.11.2026 −1.500,00 € zum Plan anteilig (13.500,00 €)",
+    );
+    expect(within(tile).getByText(/1\.000,00/)).toHaveClass("text-emerald-700");
+    expect(tile.closest("dl")).toHaveClass("lg:grid-cols-4");
+    second.unmount();
+
+    // ohne Plan: keine Kachel, keine Spalten
+    for (const m of forecast.months) m.planned_net = null;
+    render(<ForecastView forecast={forecast} />);
+    expect(screen.queryByText("Zum Plan (Personalplanung)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Plan" })).not.toBeInTheDocument();
+    expect(screen.getByText("Erwartet netto").closest("dl")).toHaveClass("lg:grid-cols-3");
+  });
+
   it("ohne Zeiterfassung: Auslastung statt Krankheits- und Ablenkungsfaktor", () => {
     const forecast = sampleResult().forecast;
     forecast.persons[1] = {
