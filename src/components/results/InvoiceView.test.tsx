@@ -49,13 +49,19 @@ describe("InvoiceView", () => {
     expect(cells("Gesamt")[4]).toBe("480,00 €");
 
     await user.click(screen.getByText("Juni 2026", { selector: "summary span" }));
-    const line = screen
+    const rows = screen
       .getAllByText("Karl Beispiel")
       .map((el) => el.closest("tr")!)
-      .find((tr) => tr.closest("details"))!;
+      .filter((tr) => tr.closest("details"));
+    // Zusammenfassung je Person + Position
+    expect(rows).toHaveLength(2);
+    const line = rows.find((tr) => tr.closest("table")!.caption!.textContent === "Positionen")!;
     expect(line).toHaveTextContent("darf buchen");
     expect(line).toHaveTextContent("Delivery");
     expect(line).not.toHaveClass("bg-red-50");
+    const summary = rows.find((tr) => tr !== line)!;
+    expect(summary).toHaveTextContent("darf buchen");
+    expect(summary.textContent!.replace(/\u00a0|\u202f/g, " ")).toContain("480,00 €");
   });
 
   it("kennzeichnet Teammitglieder ohne Zeiterfassung", async () => {
@@ -88,8 +94,8 @@ describe("InvoiceView", () => {
     // Eine Position mit halbem Satz, eine ohne Satz
     const sep = r.invoice.months.find((m) => m.month === "2026-09")!;
     sep.lines.push(
-      { person: "Max Mustermann", service: "Reisezeit", base_rate: 95, rate_percent: 50, rate: 47.5, hours: 2, net: 95, vat_percent: 19, outside_hours: 0 },
-      { person: "Max Mustermann", service: "Delivery", base_rate: null, rate_percent: 100, rate: null, hours: 1, net: 0, vat_percent: 19, outside_hours: 0 },
+      { person: "Max Mustermann", service: "Reisezeit", rule_index: 2, base_rate: 95, rate_percent: 50, rate: 47.5, hours: 2, net: 95, vat_percent: 19, outside_hours: 0 },
+      { person: "Max Mustermann", service: "Delivery", rule_index: 0, base_rate: null, rate_percent: 100, rate: null, hours: 1, net: 0, vat_percent: 19, outside_hours: 0 },
     );
     render(<InvoiceView invoice={r.invoice} persons={["Erika Mustermann", "Max Mustermann"]} cutoffDate="2026-10-31" />);
 
@@ -180,5 +186,76 @@ describe("InvoiceView – Buchungen außerhalb des Teams", () => {
     const line = screen.getByText("⚠ außerhalb Einsatzzeitraum").closest("tr")!;
     expect(line).toHaveClass("bg-red-50");
     expect(line.textContent).toContain("Lena Beispiel");
+  });
+});
+
+describe("InvoiceView – Zusammenfassung je Person", () => {
+  const cellsOf = (tr: HTMLTableRowElement) =>
+    [...tr.cells].map((td) => td.textContent!.replace(/ | /g, " "));
+  const summaryOf = async (month: string) => {
+    await userEvent.setup().click(screen.getByText(month, { selector: "summary span" }));
+    const details = screen.getByText(month, { selector: "summary span" }).closest("details")!;
+    return within(details).getByText("Zusammenfassung je Person").closest("table")!;
+  };
+
+  it("zeigt Stunden gesamt, davon je Leistung und Netto je Person", async () => {
+    const r = sampleResult();
+    render(<InvoiceView invoice={r.invoice} persons={r.persons.map((p) => p.name)} cutoffDate={r.cutoff_date} />);
+    const table = await summaryOf("Oktober 2026");
+
+    expect(cellsOf(table.tHead!.rows[0])).toEqual([
+      "Person",
+      "Stunden gesamt",
+      "davon Delivery",
+      "davon Sonstige billable (z. B. Travel)",
+      "Netto",
+    ]);
+    const body = [...table.tBodies[0].rows].map(cellsOf);
+    expect(body).toEqual([
+      ["Erika Mustermann", "162,25", "162,25", "–", "17.036,25 €"],
+      ["Max Mustermann", "142,00", "140,00", "2,00", "13.490,00 €"],
+    ]);
+    // Summe = Monatsrechnung
+    const october = r.invoice.months.find((m) => m.month === "2026-10")!;
+    expect(cellsOf(table.tFoot!.rows[0])).toEqual([
+      "Summe",
+      "304,25",
+      "302,25",
+      "2,00",
+      formatEuro(october.net).replace(/ | /g, " "),
+    ]);
+  });
+
+  it("Leistungen in Regel-Reihenfolge, nur die des Monats; ⚠ bei Stunden außerhalb des Einsatzes", async () => {
+    const r = sampleResult();
+    render(<InvoiceView invoice={r.invoice} persons={r.persons.map((p) => p.name)} cutoffDate={r.cutoff_date} />);
+    const table = await summaryOf("März 2026");
+
+    expect(cellsOf(table.tHead!.rows[0]).slice(2, -1)).toEqual([
+      "davon Delivery",
+      "davon Schulung",
+      "davon Sonstige billable (z. B. Travel)",
+    ]);
+    const erika = cellsOf(table.tBodies[0].rows[0]);
+    expect(erika.slice(0, 5)).toEqual(["Erika Mustermann", "133,25", "131,75", "1,50", "–"]);
+    const lena = within(table).getByText("Lena Beispiel").closest("tr")!;
+    expect(within(lena).getByTitle("davon 2,00 h außerhalb des Einsatzzeitraums")).toBeInTheDocument();
+    expect(within(table).getAllByText("⚠")).toHaveLength(1);
+  });
+
+  it("ohne Aufteilung bei nur einer Leistung, ohne Summe bei nur einer Person", async () => {
+    const r = sampleResult();
+    const october = r.invoice.months.find((m) => m.month === "2026-10")!;
+    october.lines = october.lines.filter((l) => l.person === "Max Mustermann");
+    render(<InvoiceView invoice={r.invoice} persons={r.persons.map((p) => p.name)} cutoffDate={r.cutoff_date} />);
+
+    const april = await summaryOf("April 2026");
+    expect(cellsOf(april.tHead!.rows[0])).toEqual(["Person", "Stunden gesamt", "Netto"]);
+    expect(cellsOf(april.tFoot!.rows[0])[0]).toBe("Summe");
+
+    const single = await summaryOf("Oktober 2026");
+    expect(single.tBodies[0].rows).toHaveLength(1);
+    expect(single.tFoot).toBeNull();
+    expect(cellsOf(single.tBodies[0].rows[0]).slice(0, 4)).toEqual(["Max Mustermann", "142,00", "140,00", "2,00"]);
   });
 });

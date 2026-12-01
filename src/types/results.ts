@@ -433,6 +433,8 @@ export interface InvoiceLine {
   person: string;
   /** Bezeichnung der Abrechnungsregel. */
   service: string;
+  /** Position der Regel in billing_rules; „Billable laut Export“ = nach allen Regeln. */
+  rule_index: number;
   base_rate: number | null;
   rate_percent: number;
   /** Abgerechneter Satz = Stundensatz × Anteil. */

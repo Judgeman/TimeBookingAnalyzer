@@ -599,6 +599,9 @@ pub struct InvoiceLine {
     pub person: String,
     /// Bezeichnung der Abrechnungsregel, z. B. "Delivery".
     pub service: String,
+    /// Position der Regel in `billing_rules` (Reihenfolge der Leistungen);
+    /// „Billable laut Export“ = Anzahl der Regeln (nach allen Regeln).
+    pub rule_index: usize,
     /// Stundensatz der Person; `None`, wenn keiner hinterlegt ist (Netto = 0).
     pub base_rate: Option<f64>,
     /// Anteil des Satzes laut Regel in Prozent.

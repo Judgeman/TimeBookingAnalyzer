@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { InvoiceMonth, InvoiceSummary, OutsideBooking, VatGroup } from "../../types/results";
+import type { InvoiceLine, InvoiceMonth, InvoiceSummary, OutsideBooking, VatGroup } from "../../types/results";
 import { formatDate, formatEuro, formatHours, formatMonth, formatNumber } from "../../lib/format";
 import { styles } from "./styles";
 
@@ -56,6 +56,15 @@ export function InvoiceView({ invoice, persons, guests = [], untracked = [], cut
     items.reduce((sum, o) => sum + o[key], 0);
   const personTotal = (person: string) =>
     invoice.months.reduce((sum, m) => sum + netOf(m, person), 0);
+  // Spalten der Zusammenfassung je Person: Leistungen in Regel-Reihenfolge, in allen Monaten gleich
+  const services = [
+    ...new Set(
+      invoice.months
+        .flatMap((m) => m.lines)
+        .sort((a, b) => a.rule_index - b.rule_index)
+        .map((l) => l.service),
+    ),
+  ];
 
   return (
     <div className="space-y-6">
@@ -198,10 +207,108 @@ export function InvoiceView({ invoice, persons, guests = [], untracked = [], cut
                 brutto {formatEuro(month.gross)}
               </span>
             </summary>
+            <PersonSummary month={month} services={services} roleOf={roleOf} />
             <MonthLines month={month} roleOf={roleOf} />
           </details>
         ))}
       </section>
+    </div>
+  );
+}
+
+const caption = "px-4 pb-1 pt-3 text-left text-xs font-semibold text-slate-600";
+
+/**
+ * Zusammenfassung je Person (zum Abgleich mit der Rechnung, die nur die Gesamtstunden
+ * ausweist): Stunden gesamt, davon je Leistung (bei mehreren Leistungen im Monat), Netto.
+ */
+function PersonSummary({
+  month,
+  services,
+  roleOf,
+}: {
+  month: InvoiceMonth;
+  /** Alle Leistungen der Rechnung (Spaltenreihenfolge). */
+  services: string[];
+  roleOf: (person: string) => string | null;
+}) {
+  const persons = [...new Set(month.lines.map((l) => l.person))];
+  const monthServices = services.filter((s) => month.lines.some((l) => l.service === s));
+  const breakdown = monthServices.length > 1 ? monthServices : [];
+  const sum = (lines: InvoiceLine[], key: "hours" | "net" | "outside_hours") =>
+    lines.reduce((total, l) => total + l[key], 0);
+  const linesOf = (person: string) => month.lines.filter((l) => l.person === person);
+  const serviceCell = (lines: InvoiceLine[], service: string) => {
+    const matching = lines.filter((l) => l.service === service);
+    return matching.length > 0 ? (
+      formatHours(sum(matching, "hours"))
+    ) : (
+      <span className="text-slate-300">–</span>
+    );
+  };
+
+  return (
+    <div className="overflow-x-auto border-t border-slate-200">
+      <table className="w-full text-sm">
+        <caption className={caption}>Zusammenfassung je Person</caption>
+        <thead className={styles.thead}>
+          <tr>
+            <th className={styles.th}>Person</th>
+            <th className={styles.thNum}>Stunden gesamt</th>
+            {breakdown.map((s) => (
+              <th key={s} className={`${styles.thNum} font-normal`}>
+                davon {s}
+              </th>
+            ))}
+            <th className={styles.thNum}>Netto</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {persons.map((person) => {
+            const lines = linesOf(person);
+            const outsideHours = sum(lines, "outside_hours");
+            return (
+              <tr key={person}>
+                <td className={styles.td}>
+                  {person}
+                  <RoleNote role={roleOf(person)} />
+                </td>
+                <td className={`${styles.tdNum} font-medium text-slate-900`}>
+                  {outsideHours > 0 && (
+                    <span
+                      className="mr-1.5 cursor-help rounded bg-red-600 px-1 text-xs font-semibold text-white"
+                      title={`davon ${formatHours(outsideHours)} h außerhalb des Einsatzzeitraums`}
+                    >
+                      ⚠
+                    </span>
+                  )}
+                  {formatHours(sum(lines, "hours"))}
+                </td>
+                {breakdown.map((s) => (
+                  <td key={s} className={`${styles.tdNum} text-slate-600`}>
+                    {serviceCell(lines, s)}
+                  </td>
+                ))}
+                <td className={styles.tdNum}>{formatEuro(sum(lines, "net"))}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+        {persons.length > 1 && (
+          <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-medium">
+            <tr>
+              <td className={styles.td}>Summe</td>
+              <td className={`${styles.tdNum} text-slate-900`}>{formatHours(month.hours)}</td>
+              {breakdown.map((s) => (
+                <td key={s} className={`${styles.tdNum} text-slate-600`}>
+                  {serviceCell(month.lines, s)}
+                </td>
+              ))}
+              <td className={styles.tdNum}>{formatEuro(month.net)}</td>
+            </tr>
+          </tfoot>
+        )}
+      </table>
     </div>
   );
 }
@@ -217,6 +324,7 @@ function MonthLines({
   return (
     <div className="overflow-x-auto border-t border-slate-200">
       <table className="w-full text-sm">
+        <caption className={caption}>Positionen</caption>
         <thead className={styles.thead}>
           <tr>
             <th className={styles.th}>Person</th>

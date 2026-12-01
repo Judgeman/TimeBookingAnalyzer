@@ -49,7 +49,8 @@ src/                        # React Frontend
       LocationView.tsx      # Arbeitsort: Torte + Tabelle, Home-Office-Anteil, Monatsverlauf
       PieChart.tsx          # SVG-Tortendiagramm (ohne Bibliothek), Hover-Tooltip
       chartColors.ts        # validierte kategorische Palette, Farbe folgt dem Ort
-      InvoiceView.tsx       # Rechnung: Netto pro Person/Monat, USt., Brutto
+      InvoiceView.tsx       # Rechnung: Netto pro Person/Monat, USt., Brutto; je Monat
+                            # Zusammenfassung je Person (Stunden, davon je Leistung) + Positionen
       OutsideBookings.tsx   # roter Hinweis: Projektbuchungen außerhalb des Teams
       GuestBookings.tsx     # neutraler Hinweis: Buchungen der Rolle „darf buchen“
       BillableMismatches.tsx # Hinweis: Billable-Spalte ≠ Abrechnungsregel (filterbar)
@@ -531,7 +532,11 @@ plus_krank = plus - sick_h_norm
   Satz × USt.-Satz. Netto = round(Stunden auf 2 Stellen × Satz × Anteil, Cent);
   USt. je Monat und Steuersatz = round(Netto-Summe × Satz); Brutto = Netto + USt.;
   Jahressummen = Summe der Monatsrechnungen. Monat des Stichtags ist `partial`, wenn
-  der Stichtag nicht der Monatsletzte ist.
+  der Stichtag nicht der Monatsletzte ist. `rule_index` = Position der Regel in
+  `billing_rules` („Billable laut Export“ = Anzahl der Regeln). UI je Monat: „Zusammenfassung
+  je Person“ (zum Abgleich mit der Rechnung, die nur Gesamtstunden ausweist): Stunden gesamt,
+  „davon <Leistung>“ je Leistung des Monats (nur bei mehreren; Spalten in Regel-Reihenfolge),
+  Netto, ⚠ bei Stunden außerhalb des Einsatzes, Summe ab 2 Personen; darunter „Positionen“.
 
 ---
 
