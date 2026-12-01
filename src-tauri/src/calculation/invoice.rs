@@ -83,13 +83,14 @@ impl InvoiceBuilder {
     pub fn finish(self) -> InvoiceSummary {
         let mut months: Vec<InvoiceMonth> = Vec::new();
 
-        for ((month, ..), acc) in self.lines {
+        for ((month, _, rule_index, ..), acc) in self.lines {
             let hours = round2(acc.hours);
             let rate = acc.base_rate.map(|r| r * acc.rate_percent / 100.0);
             let net_cents = rate.map_or(0, |rate| to_cents(hours * rate));
             let line = InvoiceLine {
                 person: acc.person,
                 service: acc.service,
+                rule_index,
                 base_rate: acc.base_rate,
                 rate_percent: acc.rate_percent,
                 rate: rate.map(|r| (r * 10_000.0).round() / 10_000.0),
@@ -349,6 +350,9 @@ mod tests {
                 ("Max", "Schulung", Some(90.0), 3.0, 270.0),
             ]
         );
+        // Position der Regel (Reihenfolge der Leistungen im Frontend)
+        let rules: Vec<usize> = sep.lines.iter().map(|l| l.rule_index).collect();
+        assert_eq!(rules, vec![0, 0, 0, 1, 2]);
         assert_eq!(sep.net, 2657.5);
         assert_eq!(
             sep.vat_groups,

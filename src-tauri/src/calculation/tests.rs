@@ -989,6 +989,8 @@ fn billable_column_decides_and_deviations_are_listed() {
         ),
         (ERIKA, 6.0, Some(110.0), 660.0)
     );
+    // Pseudo-Regel steht nach allen Regeln des Projekts
+    assert_eq!(export_line.rule_index, config.billing_rules.len());
 
     type Row<'a> = (&'a str, NaiveDate, &'a str, bool, Option<&'a str>, f64);
     let mismatches: Vec<Row> = result

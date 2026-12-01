@@ -49,7 +49,8 @@ src/                        # React Frontend
       LocationView.tsx      # Arbeitsort: Torte + Tabelle, Home-Office-Anteil, Monatsverlauf
       PieChart.tsx          # SVG-Tortendiagramm (ohne Bibliothek), Hover-Tooltip
       chartColors.ts        # validierte kategorische Palette, Farbe folgt dem Ort
-      InvoiceView.tsx       # Rechnung: Netto pro Person/Monat, USt., Brutto
+      InvoiceView.tsx       # Rechnung: Netto pro Person/Monat, USt., Brutto; je Monat
+                            # Zusammenfassung je Person (Stunden, davon je Leistung) + Positionen
       OutsideBookings.tsx   # roter Hinweis: Projektbuchungen außerhalb des Teams
       GuestBookings.tsx     # neutraler Hinweis: Buchungen der Rolle „darf buchen“
       BillableMismatches.tsx # Hinweis: Billable-Spalte ≠ Abrechnungsregel (filterbar)
@@ -146,7 +147,7 @@ cd src-tauri && UPDATE_FIXTURES=1 cargo test frontend_fixture  # Vertrags-Fixtur
 ### Versionsnummer
 Einzige Quelle ist `package.json` (`tauri.conf.json` verweist mit `"version": "../package.json"`
 darauf; das Frontend bekommt sie über Vite `define` als `__APP_VERSION__`). Angezeigt unten in
-der Seitenleiste und im Fenstertitel („Billing Tracker 1.0.0“), Datei-Version der Exe ebenso.
+der Seitenleiste und im Fenstertitel („Billing Tracker 1.1.0“), Datei-Version der Exe ebenso.
 `src-tauri/Cargo.toml` muss dieselbe Version haben – der Test `version_is_the_same_everywhere`
 prüft package.json, package-lock.json, Cargo.toml und die von Tauri gelesene Version. Erhöhen:
 
@@ -531,7 +532,11 @@ plus_krank = plus - sick_h_norm
   Satz × USt.-Satz. Netto = round(Stunden auf 2 Stellen × Satz × Anteil, Cent);
   USt. je Monat und Steuersatz = round(Netto-Summe × Satz); Brutto = Netto + USt.;
   Jahressummen = Summe der Monatsrechnungen. Monat des Stichtags ist `partial`, wenn
-  der Stichtag nicht der Monatsletzte ist.
+  der Stichtag nicht der Monatsletzte ist. `rule_index` = Position der Regel in
+  `billing_rules` („Billable laut Export“ = Anzahl der Regeln). UI je Monat: „Zusammenfassung
+  je Person“ (zum Abgleich mit der Rechnung, die nur Gesamtstunden ausweist): Stunden gesamt,
+  „davon <Leistung>“ je Leistung des Monats (nur bei mehreren; Spalten in Regel-Reihenfolge),
+  Netto, ⚠ bei Stunden außerhalb des Einsatzes, Summe ab 2 Personen; darunter „Positionen“.
 
 ---
 
